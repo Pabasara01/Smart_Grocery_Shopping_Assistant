@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { processCommand, getAutoSuggestions } from '@/lib/assistant';
-import { addGroceryItem, removeGroceryItem, markAsPurchased, getGroceryList } from '@/lib/data-store';
+import { addGroceryItem, removeGroceryItem, markAsPurchased, getGroceryList, initializeSampleData } from '@/lib/data-store';
 import { suggestHealthierAlternatives } from '@/lib/healthier-alternatives';
+import { getExpirationDays } from '@/lib/expiration-reminders';
+
+// Initialize sample data on first API call (async)
+initializeSampleData().catch(console.error);
 
 export async function POST(request: NextRequest) {
   try {
@@ -10,23 +14,25 @@ export async function POST(request: NextRequest) {
     
     if (action === 'command' && command) {
       // Process the command
-      const responses = processCommand(command);
+      const responses = await processCommand(command);
       
       // Execute the action if it's an add/remove command
       if (command.toLowerCase().startsWith('add ')) {
         const itemName = command.substring(4).trim();
         const category = getCategoryFromItem(itemName);
-        addGroceryItem({
+        const expiresIn = getExpirationDays(itemName);
+        await addGroceryItem({
           name: itemName,
           category,
           isPurchased: false,
+          expiresIn,
         });
       } else if (command.toLowerCase().startsWith('remove ') || command.toLowerCase().startsWith('delete ')) {
         const itemName = command.substring(command.toLowerCase().startsWith('remove ') ? 7 : 7).trim();
-        const list = getGroceryList();
+        const list = await getGroceryList();
         const itemToRemove = list.find(i => i.name.toLowerCase() === itemName.toLowerCase());
         if (itemToRemove) {
-          removeGroceryItem(itemToRemove.id);
+          await removeGroceryItem(itemToRemove.id);
         }
       }
       
@@ -35,11 +41,12 @@ export async function POST(request: NextRequest) {
     
     if (action === 'add' && item) {
       const category = getCategoryFromItem(item.name);
-      const newItem = addGroceryItem({
+      const expiresIn = item.expiresIn || getExpirationDays(item.name);
+      const newItem = await addGroceryItem({
         name: item.name,
         category,
         isPurchased: false,
-        expiresIn: item.expiresIn,
+        expiresIn,
       });
       
       // Check for healthier alternative
@@ -52,17 +59,17 @@ export async function POST(request: NextRequest) {
     }
     
     if (action === 'remove' && item?.id) {
-      const success = removeGroceryItem(item.id);
+      const success = await removeGroceryItem(item.id);
       return NextResponse.json({ success });
     }
     
     if (action === 'purchase' && item?.id) {
-      const success = markAsPurchased(item.id);
+      const success = await markAsPurchased(item.id);
       return NextResponse.json({ success });
     }
     
     if (action === 'suggestions') {
-      const suggestions = getAutoSuggestions();
+      const suggestions = await getAutoSuggestions();
       return NextResponse.json({ suggestions });
     }
     
@@ -74,7 +81,7 @@ export async function POST(request: NextRequest) {
 
 export async function GET() {
   try {
-    const suggestions = getAutoSuggestions();
+    const suggestions = await getAutoSuggestions();
     return NextResponse.json({ suggestions });
   } catch (error) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

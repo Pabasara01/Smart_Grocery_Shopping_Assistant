@@ -1,74 +1,113 @@
 import { GroceryItem, PurchaseHistory } from '@/types';
+import {
+  initializeDatabase,
+  getGroceryListFromDB,
+  addGroceryItemToDB,
+  removeGroceryItemFromDB,
+  markAsPurchasedInDB,
+  getPurchaseHistoryFromDB,
+  clearPurchasedItemsFromDB,
+} from './mysql-db';
 
-// In-memory storage (in production, use a database)
-let groceryList: GroceryItem[] = [];
-let purchaseHistory: PurchaseHistory[] = [];
-
-export const getGroceryList = (): GroceryItem[] => {
-  return groceryList;
-};
-
-export const addGroceryItem = (item: Omit<GroceryItem, 'id' | 'addedAt'>): GroceryItem => {
-  const newItem: GroceryItem = {
-    ...item,
-    id: Date.now().toString(),
-    addedAt: new Date(),
-  };
-  groceryList.push(newItem);
-  return newItem;
-};
-
-export const removeGroceryItem = (id: string): boolean => {
-  const index = groceryList.findIndex(item => item.id === id);
-  if (index !== -1) {
-    groceryList.splice(index, 1);
-    return true;
+// Initialize database on first import
+let dbInitialized = false;
+let dbInitializing = false;
+const initDB = async () => {
+  if (dbInitialized || dbInitializing) {
+    return;
   }
-  return false;
-};
-
-export const markAsPurchased = (id: string): boolean => {
-  const item = groceryList.find(item => item.id === id);
-  if (item) {
-    item.isPurchased = true;
-    item.purchasedAt = new Date();
-    
-    // Update purchase history
-    updatePurchaseHistory(item.name);
-    return true;
+  dbInitializing = true;
+  try {
+    await initializeDatabase();
+    dbInitialized = true;
+  } catch (error) {
+    console.error('Failed to initialize database:', error);
+  } finally {
+    dbInitializing = false;
   }
-  return false;
 };
 
-export const getPurchaseHistory = (): PurchaseHistory[] => {
-  return purchaseHistory;
+// Initialize database (non-blocking)
+initDB();
+
+// Get grocery list from MySQL database
+export const getGroceryList = async (): Promise<GroceryItem[]> => {
+  try {
+    await initDB();
+    return await getGroceryListFromDB();
+  } catch (error) {
+    console.error('Error getting grocery list:', error);
+    return [];
+  }
 };
 
-const updatePurchaseHistory = (itemName: string): void => {
-  const existing = purchaseHistory.find(h => h.itemName.toLowerCase() === itemName.toLowerCase());
-  const now = new Date();
+// Add grocery item to MySQL database
+export const addGroceryItem = async (item: Omit<GroceryItem, 'id' | 'addedAt'>): Promise<GroceryItem> => {
+  try {
+    await initDB();
+    return await addGroceryItemToDB(item);
+  } catch (error) {
+    console.error('Error adding grocery item:', error);
+    throw error;
+  }
+};
+
+// Remove grocery item from MySQL database
+export const removeGroceryItem = async (id: string): Promise<boolean> => {
+  try {
+    await initDB();
+    return await removeGroceryItemFromDB(id);
+  } catch (error) {
+    console.error('Error removing grocery item:', error);
+    return false;
+  }
+};
+
+// Mark item as purchased in MySQL database
+export const markAsPurchased = async (id: string): Promise<boolean> => {
+  try {
+    await initDB();
+    return await markAsPurchasedInDB(id);
+  } catch (error) {
+    console.error('Error marking as purchased:', error);
+    return false;
+  }
+};
+
+// Get purchase history from MySQL database
+export const getPurchaseHistory = async (): Promise<PurchaseHistory[]> => {
+  try {
+    await initDB();
+    return await getPurchaseHistoryFromDB();
+  } catch (error) {
+    console.error('Error getting purchase history:', error);
+    return [];
+  }
+};
+
+// Purchase history is now updated automatically in markAsPurchasedInDB
+
+// Initialize with some sample purchase history for demonstration
+export const initializeSampleData = async (): Promise<void> => {
+  // Database is initialized automatically via initializeDatabase()
+  await initDB();
   
-  if (existing) {
-    const daysSinceLastPurchase = Math.floor(
-      (now.getTime() - existing.lastPurchased.getTime()) / (1000 * 60 * 60 * 24)
-    );
-    
-    // Update average days between purchases
-    const totalDays = existing.averageDaysBetween * (existing.frequency - 1) + daysSinceLastPurchase;
-    existing.averageDaysBetween = totalDays / existing.frequency;
-    existing.frequency += 1;
-    existing.lastPurchased = now;
-  } else {
-    purchaseHistory.push({
-      itemName,
-      lastPurchased: now,
-      frequency: 1,
-      averageDaysBetween: 0,
-    });
+  // Update existing items with expiration dates if they don't have them
+  try {
+    const { updateExistingItemsExpirationDates } = await import('./update-expiration-dates');
+    await updateExistingItemsExpirationDates();
+  } catch (error) {
+    // Silently fail - not critical
+    console.log('Could not update expiration dates:', error);
   }
 };
 
-export const clearPurchasedItems = (): void => {
-  groceryList = groceryList.filter(item => !item.isPurchased);
+export const clearPurchasedItems = async (): Promise<void> => {
+  try {
+    await initDB();
+    await clearPurchasedItemsFromDB();
+  } catch (error) {
+    console.error('Error clearing purchased items:', error);
+  }
 };
 
